@@ -50,11 +50,7 @@ Known limitations:
 
 Known limitations:
 
-- `golar make:frontend` cannot edit `internal/bootstrap/app.go`; it prints
-  the lines to add.
-- npm is the only package manager the CLI runs.
-- Generated binaries read `frontend/dist` from disk; embedding is documented
-  but not generated.
+
 
 ## Phase 3 — v0.8.0: Storage and cache
 
