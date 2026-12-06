@@ -1,20 +1,50 @@
 package scaffold
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
 )
 
+// npmPackage lists the npm versions generated frontends use. It is a real
+// package.json so Dependabot can propose updates.
+//
+//go:embed npm/package.json
+var npmPackage []byte
+
+var npmVersions = func() map[string]string {
+	var pkg struct{ Dependencies, DevDependencies map[string]string }
+	if err := json.Unmarshal(npmPackage, &pkg); err != nil {
+		panic("scaffold: npm/package.json: " + err.Error())
+	}
+	versions := map[string]string{}
+	for _, m := range []map[string]string{pkg.Dependencies, pkg.DevDependencies} {
+		for name, version := range m {
+			versions[name] = version
+		}
+	}
+	return versions
+}()
+
+// npmVersion returns the pinned version of an npm package.
+func npmVersion(name string) string {
+	version, ok := npmVersions[name]
+	if !ok {
+		panic("scaffold: npm/package.json has no version for " + name)
+	}
+	return version
+}
+
 func renderFrontend(files map[string][]byte, d data) error {
 	dependencies := map[string]string{}
-	development := map[string]string{"vite": "8.3.4"}
+	development := map[string]string{"vite": npmVersion("vite")}
 	var config, main, component string
 	switch d.Frontend {
 	case "react":
-		dependencies["react"] = "19.3.0"
-		dependencies["react-dom"] = "19.3.0"
-		development["@vitejs/plugin-react"] = "6.1.2"
+		dependencies["react"] = npmVersion("react")
+		dependencies["react-dom"] = npmVersion("react-dom")
+		development["@vitejs/plugin-react"] = npmVersion("@vitejs/plugin-react")
 		config = `import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 export default defineConfig({ plugins: [react()], build: { manifest: true__INPUT__ }, server: { origin: process.env.VITE_DEV_SERVER_URL, proxy: { '/api': process.env.GOLAR_BACKEND_URL || 'http://localhost:8080', '/health': process.env.GOLAR_BACKEND_URL || 'http://localhost:8080' } } });
@@ -41,8 +71,8 @@ export default function App() {
 		files["frontend/src/App.jsx"] = []byte(component)
 		files["frontend/src/main.jsx"] = []byte(main)
 	case "vue":
-		dependencies["vue"] = "3.5.43"
-		development["@vitejs/plugin-vue"] = "6.0.9"
+		dependencies["vue"] = npmVersion("vue")
+		development["@vitejs/plugin-vue"] = npmVersion("@vitejs/plugin-vue")
 		config = `import { defineConfig } from 'vite';
 import vue from '@vitejs/plugin-vue';
 export default defineConfig({ plugins: [vue()], build: { manifest: true__INPUT__ }, server: { origin: process.env.VITE_DEV_SERVER_URL, proxy: { '/api': process.env.GOLAR_BACKEND_URL || 'http://localhost:8080', '/health': process.env.GOLAR_BACKEND_URL || 'http://localhost:8080' } } });
@@ -68,8 +98,8 @@ async function greet() {
 		files["frontend/src/App.vue"] = []byte(component)
 		files["frontend/src/main.js"] = []byte(main)
 	case "svelte":
-		dependencies["svelte"] = "5.57.2"
-		development["@sveltejs/vite-plugin-svelte"] = "7.3.1"
+		dependencies["svelte"] = npmVersion("svelte")
+		development["@sveltejs/vite-plugin-svelte"] = npmVersion("@sveltejs/vite-plugin-svelte")
 		config = `import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 export default defineConfig({ plugins: [svelte()], build: { manifest: true__INPUT__ }, server: { origin: process.env.VITE_DEV_SERVER_URL, proxy: { '/api': process.env.GOLAR_BACKEND_URL || 'http://localhost:8080', '/health': process.env.GOLAR_BACKEND_URL || 'http://localhost:8080' } } });
@@ -118,6 +148,37 @@ async function greet() {
 		entry = "/src/main.jsx"
 	}
 	files["frontend/index.html"] = []byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>` + d.Name + `</title></head><body><div id="app"></div><script type="module" src="` + entry + `"></script></body></html>`)
+	files["frontend/frontend.go"] = []byte(`// Package frontend gives the server the built frontend. golar build compiles
+// it into the binary with -tags golar_embed; other builds, such as golar serve
+// and go run, read frontend/dist from disk, so development needs no build.
+package frontend
+
+import "io/fs"
+
+// FS holds the contents of dist in binaries built with -tags golar_embed, and
+// is nil otherwise.
+var FS fs.FS
+`)
+	files["frontend/embed.go"] = []byte(`//go:build golar_embed
+
+package frontend
+
+import (
+	"embed"
+	"io/fs"
+)
+
+//go:embed all:dist
+var dist embed.FS
+
+func init() {
+	sub, err := fs.Sub(dist, "dist")
+	if err != nil {
+		panic(err)
+	}
+	FS = sub
+}
+`)
 	files["frontend/src/style.css"] = []byte(`body{font-family:system-ui,sans-serif;background:#f4f5f7;color:#17202a;margin:0}main{max-width:640px;margin:10vh auto;padding:2rem;background:white;border-radius:12px}button,input{font:inherit;padding:.65rem;margin:.5rem 0}label{display:block}input{display:block}button{cursor:pointer}`)
 	return nil
 }
